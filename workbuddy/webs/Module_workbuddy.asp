@@ -989,38 +989,62 @@ function loadTaskScan(){
 	run(S.task, ["scan"], {}, "workbuddy_tasks.json", function(d){
 		$b.prop("disabled", false).text("扫描待办");
 		if(!d.ok){ toast("扫描失败：" + (d.err || ""), "err"); return; }
-		renderTasks(d.items || []);
-		toast("扫描完成，共 " + (d.items || []).length + " 个账号", "ok");
+		// ★ 上游面板版 scan_all 返回的是 {"accounts":[{uid,nickname,growth,school}],"pending_count":N}，
+		//   而不是按账号摊平的 items。旧代码只读 d.items，扫描结果永远渲染成空表，
+		//   看起来就像「成长任务不可用」。这里两种形状都兼容。
+		var list = d.accounts || d.items || [];
+		renderTasks(list);
+		var n = d.pending_count;
+		if(n === undefined || n === null){
+			n = 0;
+			for(var i = 0; i < list.length; i++){ n += (list[i].growth || []).length + (list[i].school || []).length; }
+		}
+		toast("扫描完成：" + list.length + " 个账号 · 待办 " + n + " 项", "ok");
 	}, 180);
 }
-// 待办徽标：成长任务带进度（progress/target_count），开学季只带状态
+// 待办徽标：上游两套字段名不一致 —— 成长任务用 target/current，开学季用 target_count/progress。
+// 标题优先取 title（上游每项都带中文标题），缺失时回落到 task_code。
 function taskTags(list, kind){
 	if(!list.length){ return '<span class="wb-note">—</span>'; }
 	var h = "";
 	for(var j = 0; j < list.length; j++){
 		var t = list[j];
-		var label = t.task_code;
-		if(t.target_count){ label += " " + (t.progress || 0) + "/" + t.target_count; }
-		h += badge(label, kind === "school" ? "b-info" : "b-warn");
+		var label = t.title || t.task_code;
+		var cur = kind === "school" ? t.progress : t.current;
+		var tgt = kind === "school" ? t.target_count : t.target;
+		if(tgt){ label += " " + (cur || 0) + "/" + tgt; }
+		h += '<span class="wb-badge ' + (kind === "school" ? "b-info" : "b-warn")
+			+ '" title="' + esc(t.task_code + (t.task_desc ? " · " + t.task_desc : "")) + '">'
+			+ esc(label) + "</span>";
 	}
 	return h;
 }
 function renderTasks(items){
-	var html = "";
+	var html = "", shown = 0;
 	for(var i = 0; i < items.length; i++){
 		var it = items[i], note = [];
 		if(it.in_period){ note.push("开学季活动中"); }
 		if(it.growth_error){ note.push("成长任务：" + it.growth_error); }
 		if(it.school_error){ note.push("开学季：" + it.school_error); }
+		// 需真实认证的任务无法自动化，上游面板同样把它从待办里剔除
+		var school = [], src = it.school || [];
+		for(var k = 0; k < src.length; k++){
+			if(src[k].task_code === "task_student_verify"){ continue; }
+			school.push(src[k]);
+		}
+		var growth = it.growth || [];
+		// 该账号确实没有待办（也无异常备注）就不占一行；全空时走空状态文案
+		if(!growth.length && !school.length && !note.length){ continue; }
+		shown++;
 		html += "<tr>"
 			+ '<td data-l="账号">' + esc(it.nickname || it.uid) + '<div class="wb-note wb-mono">' + esc(it.uid) + "</div></td>"
-			+ '<td data-l="成长待办">' + taskTags(it.growth || [], "growth") + "</td>"
-			+ '<td data-l="开学季">' + taskTags(it.school || [], "school") + "</td>"
+			+ '<td data-l="成长待办">' + taskTags(growth, "growth") + "</td>"
+			+ '<td data-l="开学季">' + taskTags(school, "school") + "</td>"
 			+ '<td data-l="备注"><span class="wb-note">' + esc(note.join(" · ") || "—") + "</span></td>"
 			+ "</tr>";
 	}
 	$("#task_tb").html(html);
-	$("#task_empty").toggle(items.length === 0).text("全部账号暂无待办任务");
+	$("#task_empty").toggle(shown === 0).text("全部账号暂无待办任务");
 }
 function startTaskRun(){
 	var conc = $("#task_conc").val() || "1";
