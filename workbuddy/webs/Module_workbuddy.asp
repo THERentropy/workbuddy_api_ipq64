@@ -290,13 +290,16 @@ body.wb-body{background:var(--wb-bg);color:var(--wb-text);font-family:Roboto-Lig
 					<button class="wb-btn mini" id="wb_btn_task_scan">扫描待办</button>
 					<button class="wb-btn mini primary" id="wb_btn_task_run">一键完成待办</button>
 					<button class="wb-btn mini" id="wb_btn_task_queue">刷新队列</button>
+				<button class="wb-btn mini" id="wb_btn_task_now">立即自动跑一次</button>
 				</span>
 			</h3>
 			<div class="wb-note" style="margin-bottom:10px">
 				走上游内嵌面板的 <span class="wb-mono">/panel/api/*</span>：扫描只读，会逐账号拉取成长任务与开学季待办；
 				「一键完成待办」把可自动化的任务排进队列（账号内串行、账号间按并发数并行），执行期间可随时刷新查看进度。
 				对话类任务会真实消耗少量积分，重复点击是幂等的（已达标自动跳过）。
+			「立即自动跑一次」等价于设置里「成长任务自动完成」到点触发的那一次（会写服务日志、每个自然日只跑一次）。
 			</div>
+			<div class="wb-note" id="task_sched_note" style="margin-bottom:10px">自动排程：读取中…</div>
 			<div class="wb-progress" id="task_queue_box" style="display:none"></div>
 			<div class="wb-scroll">
 				<table class="wb-table">
@@ -434,6 +437,9 @@ body.wb-body{background:var(--wb-bg);color:var(--wb-text);font-family:Roboto-Lig
 			<div class="wb-field"><label>Token 保活</label><label class="wb-switch"><input type="checkbox" id="workbuddy_keepalive_enabled"><i></i></label><input class="wb-input" id="workbuddy_keepalive_hours" style="max-width:140px" type="text"></div>
 			<div class="wb-field"><label>夜猫子补足</label><label class="wb-switch"><input type="checkbox" id="workbuddy_blackcat_enabled"><i></i></label><input class="wb-input" id="workbuddy_blackcat_hours" style="max-width:140px" type="text"><span class="wb-hint">23:00-08:00 窗口内补足夜猫子任务</span></div>
 			<div class="wb-field"><label>余额后台刷新</label><label class="wb-switch"><input type="checkbox" id="workbuddy_balance_refresh"><i></i></label><input class="wb-input" id="workbuddy_balance_refresh_min" style="max-width:110px" type="text"><span class="wb-hint">分钟；余额恢复的冷却号自动解冻</span></div>
+			<div class="wb-field"><label>成长任务自动完成</label><label class="wb-switch"><input type="checkbox" id="workbuddy_growth_enabled"><i></i></label><input class="wb-input" id="workbuddy_growth_hours" style="max-width:140px" type="text"><span class="wb-hint">上游没有成长任务排程，勾选后由本插件每天到点自动跑一次（每自然日只跑一次）</span></div>
+			<div class="wb-field"><label>成长任务并发</label><input class="wb-input" id="workbuddy_growth_conc" style="max-width:110px" type="text"><span class="wb-hint">1-3；账号内串行、账号间并发</span></div>
+			<div class="wb-field"><label>开学季交给插件跑</label><label class="wb-switch"><input type="checkbox" id="workbuddy_growth_school"><i></i></label><span class="wb-hint">默认关：开学季跟签到排程（避免重复触发）</span></div>
 		</div>
 
 		<div class="wb-card">
@@ -1000,6 +1006,7 @@ function loadTaskScan(){
 			for(var i = 0; i < list.length; i++){ n += (list[i].growth || []).length + (list[i].school || []).length; }
 		}
 		toast("扫描完成：" + list.length + " 个账号 · 待办 " + n + " 项", "ok");
+		loadTaskSched();
 	}, 180);
 }
 // 待办徽标：上游两套字段名不一致 —— 成长任务用 target/current，开学季用 target_count/progress。
@@ -1102,6 +1109,27 @@ function startTaskLoop(){
 function stopTaskLoop(){
 	if(TASK_TIMER){ clearInterval(TASK_TIMER); TASK_TIMER = null; }
 }
+// 自动排程状态：读 dbus（配置）+ 一次 sync 后的真实 cron 条目
+function loadTaskSched(){
+	getDbus(function(m){
+		var on = m.workbuddy_growth_enabled === "1";
+		var hours = m.workbuddy_growth_hours || "7";
+		var conc = m.workbuddy_growth_conc || "2";
+		var school = m.workbuddy_growth_school === "1";
+		$("#task_sched_note").html(on
+			? ("自动排程：<b>已开启</b> · 每天 " + esc(hours) + " 点 05 分起跑（每自然日只跑一次）· 并发 " + esc(conc) + " · 开学季 " + (school ? "插件跑" : "跟签到排程"))
+			: "自动排程：<b>未开启</b>（在「设置 → 定时任务」勾选「成长任务自动完成」）");
+	});
+}
+$("#wb_btn_task_now").click(function(){
+	var $b = $(this).prop("disabled", true).text("执行中…");
+	run(S.task, ["now"], {}, "workbuddy_task_queue.json", function(d){
+		$b.prop("disabled", false).text("立即自动跑一次");
+		if(!d.ok){ toast("执行失败：" + (d.err || ""), "err"); return; }
+		toast("已触发一次自动排程，队列进度见下方", "ok");
+		loadTaskQueue();
+	});
+});
 $("#wb_btn_task_scan").click(loadTaskScan);
 $("#wb_btn_task_run").click(startTaskRun);
 $("#wb_btn_task_queue").click(function(){ loadTaskQueue(); });
@@ -1282,13 +1310,15 @@ var SET_FIELDS = [
 	"workbuddy_degrade_threshold", "workbuddy_degrade_cooldown", "workbuddy_degrade_cooldown_max",
 	"workbuddy_soft_rate", "workbuddy_soft_rate_max", "workbuddy_expiring_soon", "workbuddy_sticky_ttl",
 	"workbuddy_checkin_hours", "workbuddy_travel_hours", "workbuddy_activity_hours",
-	"workbuddy_keepalive_hours", "workbuddy_blackcat_hours", "workbuddy_balance_refresh_min"
+	"workbuddy_keepalive_hours", "workbuddy_blackcat_hours", "workbuddy_balance_refresh_min",
+	"workbuddy_growth_hours", "workbuddy_growth_conc"
 ];
 var SET_SWITCHES = [
 	"workbuddy_auto_start", "workbuddy_wan", "workbuddy_watchdog", "workbuddy_firewall",
 	"workbuddy_sticky", "workbuddy_sanitize", "workbuddy_global_enabled", "workbuddy_passthrough_ip",
 	"workbuddy_checkin_enabled", "workbuddy_travel_enabled", "workbuddy_activity_enabled",
-	"workbuddy_keepalive_enabled", "workbuddy_blackcat_enabled", "workbuddy_balance_refresh"
+	"workbuddy_keepalive_enabled", "workbuddy_blackcat_enabled", "workbuddy_balance_refresh",
+	"workbuddy_growth_enabled", "workbuddy_growth_school"
 ];
 var SET_DEFAULTS = {
 	workbuddy_listen_port: "17863", workbuddy_upstream_port: "7863", workbuddy_api_key: "",
@@ -1305,7 +1335,8 @@ var SET_DEFAULTS = {
 	workbuddy_soft_rate: "600s", workbuddy_soft_rate_max: "2h",
 	workbuddy_expiring_soon: "168h", workbuddy_sticky_ttl: "30m",
 	workbuddy_checkin_hours: "9,21", workbuddy_travel_hours: "9,21", workbuddy_activity_hours: "10",
-	workbuddy_keepalive_hours: "22", workbuddy_blackcat_hours: "23", workbuddy_balance_refresh_min: "5"
+	workbuddy_keepalive_hours: "22", workbuddy_blackcat_hours: "23", workbuddy_balance_refresh_min: "5",
+	workbuddy_growth_hours: "7", workbuddy_growth_conc: "2"
 };
 // 数值型字段的合法区间（名称 → [最小值, 最大值, 提示名]）
 var SET_NUMBERS = {
@@ -1317,7 +1348,8 @@ var SET_NUMBERS = {
 	workbuddy_max_in_flight_global: [0, 64, "国际版在途上限"],
 	workbuddy_breaker_threshold: [1, 99, "熔断阈值"],
 	workbuddy_degrade_threshold: [1, 99, "连败降权阈值"],
-	workbuddy_balance_refresh_min: [1, 1440, "余额刷新间隔(分钟)"]
+	workbuddy_balance_refresh_min: [1, 1440, "余额刷新间隔(分钟)"],
+	workbuddy_growth_conc: [1, 3, "成长任务并发"]
 };
 // 时长型字段（Go duration，支持 d/h/m/s 后缀；expiring_soon 另允许 0=关闭）
 var SET_DURATIONS = {
@@ -1360,7 +1392,7 @@ function validateSettings(f){
 	}
 	// 整点列表（0-23，逗号分隔）
 	var hours = ["workbuddy_checkin_hours", "workbuddy_travel_hours", "workbuddy_activity_hours",
-		"workbuddy_keepalive_hours", "workbuddy_blackcat_hours"];
+		"workbuddy_keepalive_hours", "workbuddy_blackcat_hours", "workbuddy_growth_hours"];
 	for(var j = 0; j < hours.length; j++){
 		var parts = String(f[hours[j]] || "").split(",");
 		for(var k = 0; k < parts.length; k++){
@@ -1449,7 +1481,7 @@ $(".wb-tab").click(function(){
 	$("#" + $(this).attr("data-p")).addClass("active");
 	var p = $(this).attr("data-p");
 	if(p === "p_account") loadAccounts();
-	else if(p === "p_task"){ loadTaskQueue(); }
+	else if(p === "p_task"){ loadTaskQueue(); loadTaskSched(); }
 	else if(p === "p_key") loadKeys();
 	else if(p === "p_log"){ loadStat(); loadLog(); }
 	else if(p === "p_set") fillSettings();

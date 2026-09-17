@@ -12,11 +12,12 @@
 | 网页内加号 | 生成 OAuth 授权链接 → 浏览器登录 → 轮询落盘 `auths/workbuddy-<uid>.json` |
 | 账号池状态 | 健康 / 限流冷却 / 积分冷却 / 降权 / 熔断 / 禁用、冷却剩余、成功率、积分与总额度、模型级限额台账、凭证有效期 |
 | 成长任务 | 「成长任务」页扫描全账号待办（成长 17 项 + 开学季），一键排队执行，实时看队列进度 |
+| 成长任务自动排程 | 上游没有成长任务调度器（只有签到/旅行/活跃/保活/夜猫子/余额刷新）；插件层 cron 补上：设置里勾选后每天到点自动跑一次，每自然日只跑一次，默认关 |
 | 刷新余额 | 走上游面板全量查余额（余额恢复的冷却账号自动解冻） |
 | 上游面板入口 | 状态页一键打开上游内嵌 `/panel/`（用任一把分发密钥登录），配置/日志/模型档位一应俱全 |
 | 多密钥分发 | 每把密钥独立有效期、最大 IP 数、IP 白名单、模型白名单、Token 配额；库中仅存 SHA-256，明文只展示一次 |
 | 调用审计 | 记录密钥、来源 IP、模型、状态码、首字延迟、耗时、Token、实际扣费（上游 `usage.credit`），JSONL 按天滚动 |
-| 可视化设置 | 定时任务（含夜猫子 / 余额后台刷新）、并发与熔断降权、软限流冷却、上游三段超时、出站指纹、会话粘性、数据目录迁移等 |
+| 可视化设置 | 定时任务（含夜猫子 / 余额后台刷新 / 成长任务自动完成）、并发与熔断降权、软限流冷却、上游三段超时、出站指纹、会话粘性、数据目录迁移等 |
 | 固件皮肤 | 自动适配 asuswrt / rog / tuf / ts 皮肤（主色变量统一，按钮/描边/高亮一起跟随） |
 
 ## 架构
@@ -30,7 +31,8 @@
 
 软件中心页面 Module_workbuddy.asp ──► POST /_api/ ──► workbuddy_*.sh ──► wb2api-ctl 子命令
                                   └──► GET /_temp/workbuddy_*.json（脚本输出）
-                                          └─ workbuddy_task.sh ──► wb2api-ctl panel /panel/api/*
+                                          ├─ workbuddy_task.sh ──► wb2api-ctl panel /panel/api/*
+                                  └─ workbuddy_schedule.sh（cron 到点）──► workbuddy_task.sh now
 ```
 
 上游内嵌面板的两条通道：
@@ -66,7 +68,8 @@
 │   ├── webs/Module_workbuddy.asp  管理页面
 │   ├── bin_64/                    CI 产物落点（wb2api、wb2api-login、wb2api-signin、wb2api-ctl）
 │   └── scripts-ipq64/             平台脚本（构建时复制为 scripts/）
-│       └── workbuddy_task.sh      成长任务：scan / run / queue
+│       ├── workbuddy_task.sh      成长任务：scan / run / queue / now
+│       └── workbuddy_schedule.sh  成长任务自动排程：sync / show / run / now（cron）
 ├── .github/workflows/build-ipq64.yml  交叉编译 + 打包 + Release
 ├── build_ipq64.sh                 打包脚本（对齐 rogsoft 约定）
 ├── check.sh                       本地自检
@@ -212,6 +215,7 @@ OPENAI_API_KEY=sk-xxxxxxxx   # 插件分发的密钥，不是上游 api_key
 5. 「统计与日志」查看调用量、成功率、首字延迟、消耗积分与逐条审计。
 6. 「成长任务」→「扫描待办」看各账号还没做完的成长/开学季任务 → 选并发 →「一键完成待办」，
    页面会显示队列进度（账号内串行、账号间并行）。任务是幂等的，重复点不会重复扣资源。
+   「立即自动跑一次」等价于自动排程到点触发的那一次（带每自然日判重）。
 7. 需要更细的面板操作（模型档位、在线改配置、分频道日志）时，在「状态总览 → 上游内嵌面板」
    打开 `http://<路由器IP>:17863/panel/`，登录时填任一把 `sk-…` 分发密钥。
 

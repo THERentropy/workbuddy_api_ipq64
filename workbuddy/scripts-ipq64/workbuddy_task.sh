@@ -26,6 +26,10 @@ case "${action}" in
 	run)
 		out=workbuddy_task_run.json
 		;;
+	now)
+		# 页面「立即自动跑一次」：走插件的排程脚本（带每自然日判重），结果随后读回队列
+		out=workbuddy_task_queue.json
+		;;
 	*)
 		out=workbuddy_task_queue.json
 		;;
@@ -60,8 +64,12 @@ case "${action}" in
 	queue)
 		"${WB_CTL}" panel /panel/api/tasks/queue --timeout=30 | wb_out "${out}"
 		;;
+	now)
+		sh /koolshare/scripts/workbuddy_schedule.sh now >/dev/null 2>&1
+		"${WB_CTL}" panel /panel/api/tasks/queue --timeout=30 | wb_result "${out}"
+		;;
 	*)
-		echo '{"ok":false,"err":"用法: workbuddy_task.sh <scan|run|queue>"}' | wb_result "${out}"
+		echo '{"ok":false,"err":"用法: workbuddy_task.sh <scan|run|queue|now>"}' | wb_result "${out}"
 		;;
 esac
 

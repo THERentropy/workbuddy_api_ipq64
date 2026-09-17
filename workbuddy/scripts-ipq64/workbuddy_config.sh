@@ -119,6 +119,17 @@ start() {
 	if [ "$(dbus_default workbuddy_firewall 1)" = "1" ]; then
 		iptables_add "${WB_LISTEN_PORT}"
 	fi
+	# cron 条目每次启动都要重装：crond 的 spool 在 /var → /tmp/var（tmpfs），
+	# 重启就清空；只装一次的话，重启后看门狗和成长任务排程都会静默消失。
+	if [ "$(dbus_default workbuddy_watchdog 1)" = "1" ]; then
+		cru a workbuddy_watchdog "*/5 * * * * /koolshare/scripts/workbuddy_config.sh watchdog" >/dev/null 2>&1
+	else
+		cru d workbuddy_watchdog >/dev/null 2>&1
+	fi
+	if [ -x /koolshare/scripts/workbuddy_schedule.sh ]; then
+		sh /koolshare/scripts/workbuddy_schedule.sh sync >/dev/null 2>&1
+	fi
+
 	wb_log "启动完成 上游=127.0.0.1:${WB_UPSTREAM_PORT} 对外=${WB_LISTEN}"
 	return 0
 }
@@ -167,6 +178,16 @@ web_submit() {
 	else
 		cru d workbuddy_watchdog >/dev/null 2>&1
 	fi
+	# cron 条目每次启动都要重装：crond 的 spool 在 /var → /tmp/var（tmpfs），
+	# 重启就清空；只装一次的话，重启后看门狗和成长任务排程都会静默消失。
+	if [ "$(dbus_default workbuddy_watchdog 1)" = "1" ]; then
+		cru a workbuddy_watchdog "*/5 * * * * /koolshare/scripts/workbuddy_config.sh watchdog" >/dev/null 2>&1
+	else
+		cru d workbuddy_watchdog >/dev/null 2>&1
+	fi
+	if [ -x /koolshare/scripts/workbuddy_schedule.sh ]; then
+		sh /koolshare/scripts/workbuddy_schedule.sh sync >/dev/null 2>&1
+	fi
 	echo "{\"ok\":true}" | wb_out workbuddy_action.json
 }
 
@@ -189,8 +210,12 @@ case "$1" in
 	iptables)
 		iptables_add "${WB_LISTEN_PORT}"
 		;;
+	growth)
+		# 排障入口：手工重装 / 查看 / 立即执行成长任务排程
+		sh /koolshare/scripts/workbuddy_schedule.sh "${2:-sync}"
+	;;
 	*)
-		echo "usage: $0 {start|stop|restart|watchdog|web_submit|iptables}"
+		echo "usage: $0 {start|stop|restart|watchdog|web_submit|iptables|growth}"
 		exit 1
 		;;
 esac
