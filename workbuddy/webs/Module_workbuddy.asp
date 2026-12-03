@@ -294,7 +294,7 @@ body.wb-body{background:var(--wb-bg);color:var(--wb-text);font-family:Roboto-Lig
 				</span>
 			</h3>
 			<div class="wb-note" style="margin-bottom:10px">
-				走上游内嵌面板的 <span class="wb-mono">/panel/api/*</span>：扫描只读，会逐账号拉取成长任务与开学季待办；
+				走上游内嵌面板的 <span class="wb-mono">/panel/api/*</span>：扫描只读，会逐账号拉取成长任务待办（1.16 起开学季任务已并入同一列表）；
 				「一键完成待办」把可自动化的任务排进队列（账号内串行、账号间按并发数并行），执行期间可随时刷新查看进度。
 				对话类任务会真实消耗少量积分，重复点击是幂等的（已达标自动跳过）。
 			「立即自动跑一次」等价于设置里「成长任务自动完成」到点触发的那一次（会写服务日志、每个自然日只跑一次）。
@@ -303,7 +303,7 @@ body.wb-body{background:var(--wb-bg);color:var(--wb-text);font-family:Roboto-Lig
 			<div class="wb-progress" id="task_queue_box" style="display:none"></div>
 			<div class="wb-scroll">
 				<table class="wb-table">
-					<thead><tr><th>账号</th><th>成长任务待办</th><th>开学季待办</th><th>备注</th></tr></thead>
+					<thead><tr><th>账号</th><th>成长任务待办</th><th>备注</th></tr></thead>
 					<tbody id="task_tb"></tbody>
 				</table>
 			</div>
@@ -437,9 +437,8 @@ body.wb-body{background:var(--wb-bg);color:var(--wb-text);font-family:Roboto-Lig
 			<div class="wb-field"><label>Token 保活</label><label class="wb-switch"><input type="checkbox" id="workbuddy_keepalive_enabled"><i></i></label><input class="wb-input" id="workbuddy_keepalive_hours" style="max-width:140px" type="text"></div>
 			<div class="wb-field"><label>夜猫子补足</label><label class="wb-switch"><input type="checkbox" id="workbuddy_blackcat_enabled"><i></i></label><input class="wb-input" id="workbuddy_blackcat_hours" style="max-width:140px" type="text"><span class="wb-hint">23:00-08:00 窗口内补足夜猫子任务</span></div>
 			<div class="wb-field"><label>余额后台刷新</label><label class="wb-switch"><input type="checkbox" id="workbuddy_balance_refresh"><i></i></label><input class="wb-input" id="workbuddy_balance_refresh_min" style="max-width:110px" type="text"><span class="wb-hint">分钟；余额恢复的冷却号自动解冻</span></div>
-			<div class="wb-field"><label>成长任务自动完成</label><label class="wb-switch"><input type="checkbox" id="workbuddy_growth_enabled"><i></i></label><input class="wb-input" id="workbuddy_growth_hours" style="max-width:140px" type="text"><span class="wb-hint">上游没有成长任务排程，勾选后由本插件每天到点自动跑一次（每自然日只跑一次）</span></div>
+			<div class="wb-field"><label>成长任务自动完成</label><label class="wb-switch"><input type="checkbox" id="workbuddy_growth_enabled"><i></i></label><input class="wb-input" id="workbuddy_growth_hours" style="max-width:140px" type="text"><span class="wb-hint">上游自带的成长排程已由插件关闭，勾选后由本插件每天到点自动跑一次（每自然日只跑一次）</span></div>
 			<div class="wb-field"><label>成长任务并发</label><input class="wb-input" id="workbuddy_growth_conc" style="max-width:110px" type="text"><span class="wb-hint">1-3；账号内串行、账号间并发</span></div>
-			<div class="wb-field"><label>开学季交给插件跑</label><label class="wb-switch"><input type="checkbox" id="workbuddy_growth_school"><i></i></label><span class="wb-hint">默认关：开学季跟签到排程（避免重复触发）</span></div>
 		</div>
 
 		<div class="wb-card">
@@ -995,33 +994,31 @@ function loadTaskScan(){
 	run(S.task, ["scan"], {}, "workbuddy_tasks.json", function(d){
 		$b.prop("disabled", false).text("扫描待办");
 		if(!d.ok){ toast("扫描失败：" + (d.err || ""), "err"); return; }
-		// ★ 上游面板版 scan_all 返回的是 {"accounts":[{uid,nickname,growth,school}],"pending_count":N}，
+		// ★ 上游面板版 scan_all 返回的是 {"accounts":[{uid,nickname,growth}],"pending_count":N}，
 		//   而不是按账号摊平的 items。旧代码只读 d.items，扫描结果永远渲染成空表，
 		//   看起来就像「成长任务不可用」。这里两种形状都兼容。
+		//   1.16 起开学季（school_season / 小程序口径）已并进 growth 列表，不再有 school 字段。
 		var list = d.accounts || d.items || [];
 		renderTasks(list);
 		var n = d.pending_count;
 		if(n === undefined || n === null){
 			n = 0;
-			for(var i = 0; i < list.length; i++){ n += (list[i].growth || []).length + (list[i].school || []).length; }
+			for(var i = 0; i < list.length; i++){ n += (list[i].growth || []).length; }
 		}
 		toast("扫描完成：" + list.length + " 个账号 · 待办 " + n + " 项", "ok");
 		loadTaskSched();
 	}, 180);
 }
-// 待办徽标：上游两套字段名不一致 —— 成长任务用 target/current，开学季用 target_count/progress。
+// 待办徽标：上游 Task 用 target/current（开学季与小程序口径合并后也是这两个字段）。
 // 标题优先取 title（上游每项都带中文标题），缺失时回落到 task_code。
-function taskTags(list, kind){
+function taskTags(list){
 	if(!list.length){ return '<span class="wb-note">—</span>'; }
 	var h = "";
 	for(var j = 0; j < list.length; j++){
 		var t = list[j];
 		var label = t.title || t.task_code;
-		var cur = kind === "school" ? t.progress : t.current;
-		var tgt = kind === "school" ? t.target_count : t.target;
-		if(tgt){ label += " " + (cur || 0) + "/" + tgt; }
-		h += '<span class="wb-badge ' + (kind === "school" ? "b-info" : "b-warn")
-			+ '" title="' + esc(t.task_code + (t.task_desc ? " · " + t.task_desc : "")) + '">'
+		if(t.target){ label += " " + (t.current || 0) + "/" + t.target; }
+		h += '<span class="wb-badge b-warn" title="' + esc(t.task_code + (t.task_desc ? " · " + t.task_desc : "")) + '">'
 			+ esc(label) + "</span>";
 	}
 	return h;
@@ -1030,23 +1027,14 @@ function renderTasks(items){
 	var html = "", shown = 0;
 	for(var i = 0; i < items.length; i++){
 		var it = items[i], note = [];
-		if(it.in_period){ note.push("开学季活动中"); }
 		if(it.growth_error){ note.push("成长任务：" + it.growth_error); }
-		if(it.school_error){ note.push("开学季：" + it.school_error); }
-		// 需真实认证的任务无法自动化，上游面板同样把它从待办里剔除
-		var school = [], src = it.school || [];
-		for(var k = 0; k < src.length; k++){
-			if(src[k].task_code === "task_student_verify"){ continue; }
-			school.push(src[k]);
-		}
 		var growth = it.growth || [];
 		// 该账号确实没有待办（也无异常备注）就不占一行；全空时走空状态文案
-		if(!growth.length && !school.length && !note.length){ continue; }
+		if(!growth.length && !note.length){ continue; }
 		shown++;
 		html += "<tr>"
 			+ '<td data-l="账号">' + esc(it.nickname || it.uid) + '<div class="wb-note wb-mono">' + esc(it.uid) + "</div></td>"
-			+ '<td data-l="成长待办">' + taskTags(growth, "growth") + "</td>"
-			+ '<td data-l="开学季">' + taskTags(school, "school") + "</td>"
+			+ '<td data-l="成长待办">' + taskTags(growth) + "</td>"
 			+ '<td data-l="备注"><span class="wb-note">' + esc(note.join(" · ") || "—") + "</span></td>"
 			+ "</tr>";
 	}
@@ -1115,9 +1103,8 @@ function loadTaskSched(){
 		var on = m.workbuddy_growth_enabled === "1";
 		var hours = m.workbuddy_growth_hours || "7";
 		var conc = m.workbuddy_growth_conc || "2";
-		var school = m.workbuddy_growth_school === "1";
 		$("#task_sched_note").html(on
-			? ("自动排程：<b>已开启</b> · 每天 " + esc(hours) + " 点 05 分起跑（每自然日只跑一次）· 并发 " + esc(conc) + " · 开学季 " + (school ? "插件跑" : "跟签到排程"))
+			? ("自动排程：<b>已开启</b> · 每天 " + esc(hours) + " 点 05 分起跑（每自然日只跑一次）· 并发 " + esc(conc))
 			: "自动排程：<b>未开启</b>（在「设置 → 定时任务」勾选「成长任务自动完成」）");
 	});
 }
@@ -1318,7 +1305,7 @@ var SET_SWITCHES = [
 	"workbuddy_sticky", "workbuddy_sanitize", "workbuddy_global_enabled", "workbuddy_passthrough_ip",
 	"workbuddy_checkin_enabled", "workbuddy_travel_enabled", "workbuddy_activity_enabled",
 	"workbuddy_keepalive_enabled", "workbuddy_blackcat_enabled", "workbuddy_balance_refresh",
-	"workbuddy_growth_enabled", "workbuddy_growth_school"
+	"workbuddy_growth_enabled"
 ];
 var SET_DEFAULTS = {
 	workbuddy_listen_port: "17863", workbuddy_upstream_port: "7863", workbuddy_api_key: "",

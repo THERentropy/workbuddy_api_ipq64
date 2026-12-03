@@ -1,7 +1,7 @@
 # workbuddy-ipq64
 
-> 上游：**[linguo2625469/workbuddy2api-panel](https://github.com/linguo2625469/workbuddy2api-panel)**（`main` 分支，`Sliverkiss/workbuddy2api` 的面板增强分支）。
-> 该分支内嵌了 `/panel/` 管理面板与成长任务接口，本插件对接的是这一版。
+> 上游：**[yreidev/workbuddy2api-panel](https://github.com/yreidev/workbuddy2api-panel)**（`main` 分支，原 `Sliverkiss/workbuddy2api` 的面板分支，经 `linguo2625469` 一系演进而来）。
+> 内嵌 `/panel/` 管理面板（React，构建产物 `go:embed`）与任务中心接口，本插件对接的是这一版。
 
 ## 能做什么
 
@@ -11,10 +11,10 @@
 | 端口收敛 | 上游网关固定只监听 `127.0.0.1:7863`，对外只暴露自研代理端口（默认 `17863`） |
 | 网页内加号 | 生成 OAuth 授权链接 → 浏览器登录 → 轮询落盘 `auths/workbuddy-<uid>.json` |
 | 账号池状态 | 健康 / 限流冷却 / 积分冷却 / 降权 / 熔断 / 禁用、冷却剩余、成功率、积分与总额度、模型级限额台账、凭证有效期 |
-| 成长任务 | 「成长任务」页扫描全账号待办（成长 17 项 + 开学季），一键排队执行，实时看队列进度 |
-| 成长任务自动排程 | 上游没有成长任务调度器（只有签到/旅行/活跃/保活/夜猫子/余额刷新）；插件层 cron 补上：设置里勾选后每天到点自动跑一次，每自然日只跑一次，默认关 |
+| 成长任务 | 「成长任务」页扫描全账号待办（成长 17 项 + 小程序口径的开学季），一键排队执行，实时看队列进度 |
+| 成长任务自动排程 | 上游 1.16 起自带成长排程，但配置在它自己的 livecfg 里；插件用 dbus + cron 接管调度，并在渲染配置时把上游那份关掉，避免一天扫两遍队列。每自然日只跑一次，默认关 |
 | 刷新余额 | 走上游面板全量查余额（余额恢复的冷却账号自动解冻） |
-| 上游面板入口 | 状态页一键打开上游内嵌 `/panel/`（用任一把分发密钥登录），配置/日志/模型档位一应俱全 |
+| 上游面板入口 | 状态页一键打开上游内嵌 `/panel/`（用任一把分发密钥登录），配置/日志/模型路由/代理池一应俱全 |
 | 多密钥分发 | 每把密钥独立有效期、最大 IP 数、IP 白名单、模型白名单、Token 配额；库中仅存 SHA-256，明文只展示一次 |
 | 调用审计 | 记录密钥、来源 IP、模型、状态码、首字延迟、耗时、Token、实际扣费（上游 `usage.credit`），JSONL 按天滚动 |
 | 可视化设置 | 定时任务（含夜猫子 / 余额后台刷新 / 成长任务自动完成）、并发与熔断降权、软限流冷却、上游三段超时、出站指纹、会话粘性、数据目录迁移等 |
@@ -37,11 +37,16 @@
 
 上游内嵌面板的两条通道：
 
-- `GET /panel/`、`GET /panel/app.js`：纯静态资源（不含密钥），代理层匿名放行，浏览器才能打开；
+- `GET /panel`、`GET /panel/*`（不含 `/panel/api`）：纯静态资源（`index.html`、`assets/` 下带哈希的
+  JS/CSS、`theme-init.js`、favicon，都不含密钥），代理层匿名放行，浏览器才能打开。前端是 React
+  产物，路径随构建变，所以放行规则是「`/panel/` 前缀的 GET，排除 `/panel/api`」，不要写死文件名；
 - `GET/POST /panel/api/*`：仍走本插件的分发密钥鉴权，转发时把 `Authorization` 换成上游 `api_key`，
   所以面板里填**任一把 `sk-…` 分发密钥**即可管理。
 
-- **为什么要有 `wb2api-ctl`**：上游只支持一个全局 `api_key`，多密钥 / 配额 / 审计无法靠配置实现；同时路由器上既没有 `python3` 也没有 `jq`，用 busybox `sed/awk` 解析 JSON 极易出错。所以用一个 Go 静态二进制同时承担「反向代理鉴权网关 + 所有 JSON 处理」。
+- **为什么要有 `wb2api-ctl`**：上游只有一个管理员 `api_key`（面板里那套密钥是它自己的
+  `data/api_keys.json`，和本插件的分发密钥互不相通，也不带 IP 白名单/审计），多密钥 / 配额 / 审计
+  无法靠配置实现；同时路由器上既没有 `python3` 也没有 `jq`，用 busybox `sed/awk` 解析 JSON 极易出错。
+  所以用一个 Go 静态二进制同时承担「反向代理鉴权网关 + 所有 JSON 处理」。
 - **流式不破坏**：代理层使用 `FlushInterval: -1` 立即 flush，SSE 原样透传；用量数据靠 64KB 环形缓冲从响应尾部抓取，不缓存整条流。
 
 ## 目录结构
@@ -81,37 +86,44 @@
 
 推荐复刻后直接用 GitHub Actions：推送或打 tag 后，workflow 会
 
-1. 检出上游 `linguo2625469/workbuddy2api-panel`（默认 `main`，可手动指定 ref）；
-2. `GOOS=linux GOARCH=arm64 CGO_ENABLED=0` 静态编译 `cmd/server`、`cmd/login`、`cmd/signin`；
-3. 编译 `guard/` 为 `wb2api-ctl`；
-4. 把二进制 gzip 成 `.gz`；
-5. 执行 `build_ipq64.sh` 产出 `workbuddy.tar.gz`、`version`、`config.json.js`，打 tag 时自动发布 Release。
+1. 检出上游 `yreidev/workbuddy2api-panel`（默认 `main`，可手动指定 ref）；
+2. 先构建面板前端（`web/` → `internal/panel/dist`），否则二进制里的面板只有「前端还没有构建」提示页；
+3. `GOOS=linux GOARCH=arm64 CGO_ENABLED=0` 静态编译 `cmd/server`、`cmd/login`、`cmd/signin`，
+   并断言二进制里带了 `/panel/assets/`；
+4. 编译 `guard/` 为 `wb2api-ctl`；
+5. 把二进制 UPX 压缩（或 gzip 成 `.gz`）；
+6. 执行 `build_ipq64.sh` 产出 `workbuddy.tar.gz`、`version`、`config.json.js`，打 tag 时自动发布 Release。
 
-> 上游换过一版：旧上游 `Sliverkiss/workbuddy2api`（`master`）→ 现用面板分支
-> `linguo2625469/workbuddy2api-panel`（`main`）。差异集中在 `internal/panel`（内嵌面板）、
-> 成长任务接口，以及配置键改名（`schedule.cat_*` → `schedule.blackcat_*`、
-> `school_*` 并入签到排程、新增 `schedule.balance_refresh_*` 与 `pool.degrade_*`）。
+> 上游演进：`Sliverkiss/workbuddy2api`（已删库）→ `linguo2625469/workbuddy2api-panel`
+> （2026-10-21 停更）→ 现用 `yreidev/workbuddy2api-panel`（`main`，AGPL-3.0-only）。
+> 这一版相对上一版的主要变化：面板前端换成 React（必须先 `npm build`）、Go 版本到 **1.26**
+> （`go.mod` 带 `replace ... => ./third_party/req`，必须整仓检出）、新增密钥库/代理池/模型路由/
+> 自更新/多类日志留存；`server.max_body_mb` 被移除、`run_queue` 去掉了 `school` 参数
+> （开学季并入成长任务列表）、`schedule` 新增了成长任务排程（插件侧已关掉，见上）。
 
-本地打包（需 `go` 与 `sh`）：
+本地打包（需 `go` 1.26、`node` 22+ 与 `sh`）：
 
 ```sh
-# 1. 编译上游（可按需切换 ref）
-git clone https://github.com/linguo2625469/workbuddy2api-panel.git /tmp/wb2api && cd /tmp/wb2api
+# 1. 构建面板前端（产物进 internal/panel/dist，go:embed 打包时读取）
+git clone https://github.com/yreidev/workbuddy2api-panel.git /tmp/wb2api && cd /tmp/wb2api
+cd web && npm ci --no-audit --no-fund && npx vite build && cd ..
+
+# 2. 编译上游
 export GOOS=linux GOARCH=arm64 CGO_ENABLED=0
 go build -trimpath -ldflags="-s -w" -o <仓库>/workbuddy/bin_64/wb2api        ./cmd/server
 go build -trimpath -ldflags="-s -w" -o <仓库>/workbuddy/bin_64/wb2api-login  ./cmd/login
 go build -trimpath -ldflags="-s -w" -o <仓库>/workbuddy/bin_64/wb2api-signin ./cmd/signin
 
-# 2. 编译自研控制二进制
+# 3. 编译自研控制二进制
 cd <仓库>/guard && go build -trimpath -ldflags="-s -w" -o ../workbuddy/bin_64/wb2api-ctl .
 
-# 3. gzip 存放（不要用 UPX，aarch64 静态二进制加壳后会 SIGILL）
-cd <仓库>/workbuddy/bin_64 && for f in *; do gzip -9 -c "$f" > "$f.gz" && rm -f "$f"; done
+# 4. 压缩（默认 UPX，见下一节；保守方案可改 gzip）
+upx --best --lzma <仓库>/workbuddy/bin_64/*
 
-# 4. 打包
+# 5. 打包
 cd <仓库> && sh build_ipq64.sh
 
-# 5. 自检
+# 6. 自检
 sh check.sh
 ```
 
@@ -134,22 +146,20 @@ aarch64 静态二进制用 UPX 加壳有已知风险（[upx/upx#758](https://git
 
 | 二进制 | 原始 | UPX 后 | gzip 后 |
 | --- | --- | --- | --- |
-| wb2api（上游网关） | 6.81 MB | 1.89 MB | 2.76 MB |
+| wb2api（旧上游网关） | 6.81 MB | 1.89 MB | 2.76 MB |
 | wb2api-login | 4.69 MB | 1.40 MB | 2.01 MB |
 | wb2api-signin | 4.81 MB | 1.46 MB | 2.09 MB |
 | wb2api-ctl | 5.38 MB | 1.59 MB | 2.29 MB |
 | **合计** | **21.7 MB** | **6.3 MB** | **9.2 MB** |
 
-> 上表为旧上游实测值。panel 版上游把面板前端（`index.html` + `app.js`）用 `go:embed` 打进
-> `wb2api`，且新增了成长任务 / 开学季逻辑，`wb2api` 会略大于表中数值（其余三个不变）。
-> 具体以 CI 产物为准；两档打包策略与安装空间要求不变。
+> ⚠️ 上表是 `Sliverkiss` 时代的实测值，**只作对比，不代表当前体积**。`yreidev` 版把面板前端换成
+> React 产物并用 `go:embed` 打包，又引入了 gin / utls / quic / redis / CLIProxyAPI 等依赖，
+> `wb2api` 会明显变大（上游官方 linux-arm64 发行包 gzip 后就有 **9.3 MB**）。
+> **实际大小以 CI 打印的 `du -sh workbuddy/bin_64` 为准**，装之前先看 `df -h /koolshare`。
+> UPX 4.2.4 在大二进制上的行为尚未在本机型复测过，`pack=gzip` 回退包也一并保留。
 
-安装需求（jffs 常驻 + 安装包）：
-
-| 打包方式 | jffs 常驻 | 安装需求 | 运行时额外内存 |
-| --- | --- | --- | --- |
-| **UPX（默认）** | 6.3 MB | **12.7 MB** | 0 |
-| gzip | 8.7 MB | 17.4 MB | ≈ 22 MB（解压到 /tmp） |
+安装需求（jffs 常驻 + 安装包）：旧上游是 UPX 6.3 MB / 安装需求 12.7 MB；新版预计 jffs 常驻
+**10 MB 量级**、安装需求 **20 MB 以上**（解压后 + 安装包），jffs 紧张时不要装。
 
 **脚本同时兼容两种包型**：`wb_prep` 先找 `bin/<name>.gz`（gzip 包）解压到 `/tmp/wb-bin`，找不到就直接用 `bin/<name>`（UPX 包）。要出 gzip 包，在 Actions 手动触发时把 `pack` 填 `gzip`。
 
@@ -157,6 +167,8 @@ aarch64 静态二进制用 UPX 加壳有已知风险（[upx/upx#758](https://git
 
 - 只打包 4 个二进制，未使用的 `cmd/credit`（积分日报）、`cmd/trial`（global 加油包）不打包；
 - 审计日志默认 3 天、单文件 2 MB（jffs 最多约 6 MB）；
+- 上游四类日志留存（请求记录 / 任务 / 系统 / 积分）默认合计上限可达 190 MB，`cfg render` 已逐类
+  压到 2 MB、数天（见 `guard/config.go`），别在面板里放大；
 - 服务日志固定写 `/tmp`（内存盘），不占 jffs。
 
 
@@ -230,12 +242,17 @@ OPENAI_API_KEY=sk-xxxxxxxx   # 插件分发的密钥，不是上游 api_key
 ```
 <数据目录>/
 ├── config.json     上游网关配置（由插件渲染，0600）
-├── keys.json       多密钥库（仅 SHA-256，0600）
+├── keys.json       本插件的分发密钥库（仅 SHA-256，0600）
 ├── guard.json      全局 IP 策略
 ├── auths/          账号凭证 workbuddy-<uid>.json（0600）
 ├── data/state.json 上游账号池状态
 ├── data/model.json 模型上下文/输出上限缓存（上游按需拉取后原子写回）
-└── audit/          审计日志 audit-YYYYMMDD.jsonl
+├── data/api_keys.json  上游面板自己的密钥库（与分发密钥互不相通）
+├── data/proxies.json   上游面板的代理池（按号代理，可选）
+├── request-logs/   上游请求记录（留存已被插件压到 3 天 / 2 MB）
+├── runtime-logs/   上游任务与系统日志（7 天 / 各 2 MB）
+├── credit-logs/    上游积分获取流水（30 天 / 2 MB）
+└── audit/          本插件的调用审计 audit-YYYYMMDD.jsonl
 ```
 
 卸载默认保留数据目录；需要彻底清理请 `sh /koolshare/scripts/uninstall_workbuddy.sh --purge`（脚本卸载后已删除，可在卸载前执行）。
@@ -246,13 +263,24 @@ OPENAI_API_KEY=sk-xxxxxxxx   # 插件分发的密钥，不是上游 api_key
 | --- | --- | --- |
 | `wb2api` | 上游 `cmd/server` | 账号池 + OpenAI 协议转换 + 内嵌 `/panel/` 面板，只监听 127.0.0.1 |
 | `wb2api-login` | 上游 `cmd/login` | OAuth 设备授权的 `url` / `poll` 子命令 |
-| `wb2api-signin` | 上游 `cmd/signin` | 批量手动签到（UPX 后仅 1.46 MB，故保留） |
+| `wb2api-signin` | 上游 `cmd/signin` | 批量手动签到（`signin [-proxies data/proxies.json] <凭证目录>`） |
 | `wb2api-ctl` | 本仓库 `guard/` | 代理鉴权网关 + 配置渲染 + 登录编排 + 密钥 + 审计 |
 
-> 上游还有 `cmd/credit`（积分日报），插件页面未使用，为省空间不打包。
+> 上游还有 `cmd/credit`（积分日报）、`cmd/trial`（global 加油包），插件页面未使用，为省空间不打包。
+
+## 许可
+
+- 本插件自身代码：**MIT**，见 `LICENSE`。
+- 打包进安装包的上游二进制（`wb2api` / `wb2api-login` / `wb2api-signin`）来自
+  [yreidev/workbuddy2api-panel](https://github.com/yreidev/workbuddy2api-panel)，
+  自 v1.4.0 起为 **AGPL-3.0-only**。许可证全文与署名随包分发在
+  `workbuddy/LICENSE.workbuddy2api-panel`、`workbuddy/NOTICE.workbuddy2api-panel`；
+  Release 说明里同时给出该次构建对应的上游 commit，可据此取得完整源码。
+- 插件与上游是两个进程、仅通过 HTTP 通信，插件不含上游源码的任何修改。
 
 ## 合规与免责
 
 - 本插件是**非官方**网关，使用 CodeBuddy 账号作为上游，**仅限本人授权账号、本机 / 私有环境使用**；请勿共享、转售或用于违反上游平台服务条款的用途。
 - 凭证以明文保存在 `auths/`（权限 0600），请妥善保管，不要把端口与密钥暴露到公网。
+- 上游已明确反对把该项目用于批量注册、售卖额度或卡密分发；本插件只做单机自用包装，不做任何账号池出租、代充或分发业务。
 - 项目仅供个人学习研究使用，作者不对账号风险、使用结果承担任何责任。

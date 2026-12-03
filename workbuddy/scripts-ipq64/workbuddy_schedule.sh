@@ -7,10 +7,10 @@
 #   workbuddy_schedule.sh now             手工立即跑一次（排障用，忽略开关与判重）
 #   workbuddy_schedule.sh show            打印当前 cron 条目（排障用）
 #
-# 上游（workbuddy2api-panel）没有成长任务的调度器 —— 它的 schedule 只有
-# 签到 / 猫猫旅行 / 活跃上报 / 保活 / 夜猫子 / 余额刷新 / 开学季。成长任务
-# 在上游侧只有「面板手动一键完成」，所以这里用插件层 cron 补上，调用同一个
-# /panel/api/tasks/run_queue。
+# 上游 1.16 起自带成长任务排程（schedule.growth_enabled / growth_hours），与这里
+# 是同一个 /panel/api/tasks/run_queue。两边都开等于一天扫两遍队列，所以
+# wb2api-ctl cfg render 会固定把上游那份关掉，调度权留在这个 cron：配置在插件页
+# （dbus）、带每自然日判重，不依赖上游 livecfg。
 #
 # 三个真机结论决定了本文件的写法：
 #   1. crond 的 spool 在 /var → /tmp/var（tmpfs），重启即清空；
@@ -77,15 +77,12 @@ run_once() {
 			return 0
 		fi
 	fi
-	# 开学季（school）默认交给上游的签到排程，避免这里重复触发；
-	# 需要插件一并跑就 dbus set workbuddy_growth_school=1。
-	school=false
-	if [ "$(dbus_default workbuddy_growth_school 0)" = "1" ]; then school=true; fi
 	# 先落哨兵再执行：万一队列中途失败，也不会同一天被反复重试刷爆上游
 	echo "${today}" > "${SENTINEL}" 2>/dev/null
-	wb_log "成长任务自动排程触发（并发 ${conc}，开学季 ${school}）"
+	wb_log "成长任务自动排程触发（并发 ${conc}）"
+	# 开学季已并入上游的成长任务列表，run_queue 不再有 school 参数
 	resp=$("${WB_CTL}" panel /panel/api/tasks/run_queue \
-		--post="{\"concurrency\":${conc},\"growth\":true,\"school\":${school}}" \
+		--post="{\"concurrency\":${conc},\"growth\":true}" \
 		--timeout=120 2>&1)
 	case "${resp}" in
 		*'"started":true'*)

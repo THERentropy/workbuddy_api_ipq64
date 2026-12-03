@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       upstream_ref:
-        description: "上游 workbuddy2api-panel 的分支 / tag / commit"
+        description: "上游 yreidev/workbuddy2api-panel 的分支 / tag / commit"
         required: false
         default: "main"
       pack:
@@ -38,7 +38,8 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.22.5'
+          # 上游 go.mod 已到 1.26（改上游 ref 时留意，别把这里降回去）
+          go-version: '1.26.x'
 
       - name: guard 静态检查
         run: |
@@ -55,12 +56,12 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.22.5'
+          go-version: '1.26.x'
 
       - name: 检出上游 workbuddy2api-panel
         uses: actions/checkout@v4
         with:
-          repository: linguo2625469/workbuddy2api-panel
+          repository: yreidev/workbuddy2api-panel
           ref: ${{ github.event.inputs.upstream_ref || 'main' }}
           path: _upstream
 
@@ -70,6 +71,24 @@ jobs:
           echo "UPSTREAM_SHA=$(git rev-parse --short HEAD)" >> $GITHUB_ENV
           echo "UPSTREAM_DATE=$(git log -1 --format=%cd --date=short)" >> $GITHUB_ENV
 
+      # 上游 1.15 起面板前端改成 React（源码在 web/，产物进 internal/panel/dist 后 go:embed）。
+      # dist 不进版本库，不先构建前端也编得过，但面板会只显示「前端还没有构建」——
+      # 所以这里必须先 npm build，并断言产物真的嵌进了二进制。
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: _upstream/web/package-lock.json
+
+      - name: 构建面板前端
+        run: |
+          set -e
+          cd _upstream/web
+          npm ci --no-audit --no-fund
+          # 只跑 vite build：npm run build 还带 tsc/eslint/vitest，打包用不上，耗时且易被上游测试波动卡住
+          npx vite build
+          test -s ../internal/panel/dist/index.html
+
       - name: 编译上游二进制（linux/arm64 静态）
         run: |
           set -e
@@ -78,10 +97,12 @@ jobs:
           export GOOS=linux GOARCH=arm64 CGO_ENABLED=0
           # 只编三个：server（网关，已内嵌 /panel/ 管理面板）、login（OAuth）、signin（手动签到）
           # credit（积分日报）/ trial（global 加油包）未被插件页面使用，为省 jffs 空间不打包
-          # 注意：panel 版上游内嵌了前端资源（go:embed），server 体积比旧上游略大
+          # 注意：server 内嵌了面板前端（go:embed），体积比旧上游大不少
           go build -trimpath -ldflags="-s -w" -o ../workbuddy/bin_64/wb2api       ./cmd/server
           go build -trimpath -ldflags="-s -w" -o ../workbuddy/bin_64/wb2api-login ./cmd/login
           go build -trimpath -ldflags="-s -w" -o ../workbuddy/bin_64/wb2api-signin ./cmd/signin
+          # 面板前端没嵌进去就发版等于白装：上游 CI 同样的断言
+          grep -qa 'src="/panel/assets/' ../workbuddy/bin_64/wb2api
 
       - name: 编译自研控制二进制 wb2api-ctl
         run: |
@@ -161,7 +182,8 @@ jobs:
             config.json.js
             dist/*
           body: |
-            上游 workbuddy2api: ${{ env.UPSTREAM_SHA }} (${{ env.UPSTREAM_DATE }})
+            上游 yreidev/workbuddy2api-panel: ${{ env.UPSTREAM_SHA }} (${{ env.UPSTREAM_DATE }})
+            上游许可证: AGPL-3.0-only（源码见 https://github.com/yreidev/workbuddy2api-panel/tree/${{ env.UPSTREAM_SHA }}）
             平台: koolshare ipq64 软件中心 (aarch64)
             打包方式: ${{ github.event.inputs.pack || 'upx' }}
             说明: UPX 4.2.4 已在该机型（TUF_6500 / ARMv8 / aarch64）真机验证；

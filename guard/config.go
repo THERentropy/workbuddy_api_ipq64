@@ -282,6 +282,10 @@ func cfgRender(e *Env, args []string) error {
 	setPath(cfg, "schedule.blackcat_enabled", *blackcatOn)
 	setPath(cfg, "schedule.balance_refresh_enabled", *balanceRefreshOn)
 	setPath(cfg, "schedule.balance_refresh_minutes", *balanceRefreshMin)
+	// 1.16 起上游自带成长任务排程（schedule.growth_enabled / growth_hours），与本插件的
+	// workbuddy_schedule.sh 是同一份 /panel/api/tasks/run_queue。两边都开等于一天扫两遍队列，
+	// 所以固定关掉上游那份，调度权留在插件（页面可配、带每自然日判重）。
+	setPath(cfg, "schedule.growth_enabled", false)
 	setPath(cfg, "global.enabled", *globalOn)
 	setPath(cfg, "global.chat_base", *globalChatBase)
 	setPath(cfg, "global.billing_base", *globalBillingBase)
@@ -312,6 +316,26 @@ func cfgRender(e *Env, args []string) error {
 	setPath(cfg, "session_sticky.enabled", *stickyOn)
 	setPath(cfg, "session_sticky.ttl", nd(*stickyTTL))
 	setPath(cfg, "session_sticky.gc_interval", nd(*stickyGC))
+
+	// 面板一键更新会从 GitHub 下载新版二进制并原地替换进程。路由器上必须走插件的离线包
+	// （要配 UPX/gzip、平台标识与 init.d），所以关掉检查：面板不再提示、也不再给更新按钮。
+	setPath(cfg, "panel.update_check", false)
+
+	// 日志留存收紧。上游默认请求记录 100MB、任务日志 20MB、系统日志 50MB、积分日志 20MB，
+	// 全部落在数据目录（默认 jffs）。几类加起来能把闪存吃穿，这里逐类压到 2MB / 数天。
+	setPath(cfg, "logging.request_archive_enabled", true)
+	setPath(cfg, "logging.request_retention_days", 3)
+	setPath(cfg, "logging.request_archive_max_mb", 2)
+	setPath(cfg, "logging.task_log_enabled", true)
+	setPath(cfg, "logging.task_log_retention_days", 7)
+	setPath(cfg, "logging.task_log_max_mb", 2)
+	setPath(cfg, "logging.system_log_enabled", true)
+	setPath(cfg, "logging.system_log_retention_days", 7)
+	setPath(cfg, "logging.system_log_max_mb", 2)
+	setPath(cfg, "logging.credit_log_enabled", true)
+	setPath(cfg, "logging.credit_log_retention_days", 30)
+	setPath(cfg, "logging.credit_log_max_mb", 2)
+	setPath(cfg, "logging.usage_retention_days", 30)
 
 	if err := writeJSONFile(cfgPath, cfg, 0600); err != nil {
 		return err

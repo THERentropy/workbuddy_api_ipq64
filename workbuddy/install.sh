@@ -192,12 +192,11 @@ install_now() {
 	dbus_set_default ${module}_activity_enabled "1"
 	dbus_set_default ${module}_keepalive_enabled "1"
 	dbus_set_default ${module}_blackcat_enabled "1"
-	# 成长任务自动排程（上游没有这个调度器，由插件层 cron 补；默认关）
+	# 成长任务自动排程（上游自带的那份由 cfg render 固定关闭，调度归插件 cron；默认关）
 	dbus_set_default ${module}_growth_enabled "0"
 	# 默认 7 点：夜猫子类任务要求 23:00-08:00 窗口，7 点在窗口内且早于 9 点的签到
 	dbus_set_default ${module}_growth_hours "7"
 	dbus_set_default ${module}_growth_conc "2"
-	dbus_set_default ${module}_growth_school "0"
 	# 余额后台刷新：两次签到之间保持积分新鲜，余额恢复的冷却账号自动解冻
 	dbus_set_default ${module}_balance_refresh "1"
 	dbus_set_default ${module}_balance_refresh_min "5"

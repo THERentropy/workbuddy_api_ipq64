@@ -345,11 +345,17 @@ func (g *guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 上游内嵌面板（panel 版上游）的静态资源匿名放行：HTML / JS 本身不含任何密钥，
-	// 上游也是匿名提供；否则浏览器直接打开 /panel/ 会被下面的密钥校验挡成 401，
-	// 页面根本加载不出来。真正的数据接口 /panel/api/* 仍走下面的插件密钥鉴权
-	// （面板里填任意一把分发密钥即可，转发时会被替换成上游 api_key）。
-	if r.Method == http.MethodGet && (r.URL.Path == "/panel" || r.URL.Path == "/panel/" || r.URL.Path == "/panel/app.js") {
+	// 上游内嵌面板的静态资源匿名放行：HTML / JS / CSS 本身不含任何密钥，上游也是匿名提供；
+	// 否则浏览器直接打开 /panel/ 会被下面的密钥校验挡成 401，页面根本加载不出来。
+	// 真正的数据接口 /panel/api/* 仍走下面的插件密钥鉴权（面板里填任意一把分发密钥即可，
+	// 转发时会被替换成上游 api_key）。
+	//
+	// 注意不要写成「只放行 /panel/ 与 /panel/app.js」：1.15 起面板前端换成 React 产物，
+	// 入口是 /panel/，脚本与样式在 /panel/assets/<带哈希的文件名>，另有 theme-init.js 与
+	// 几个 favicon。只放行旧路径会让页面白屏（资源全 401）。
+	if p := r.URL.Path; r.Method == http.MethodGet &&
+		(p == "/panel" || strings.HasPrefix(p, "/panel/")) &&
+		!strings.HasPrefix(p, "/panel/api") {
 		g.proxy.ServeHTTP(w, r)
 		return
 	}

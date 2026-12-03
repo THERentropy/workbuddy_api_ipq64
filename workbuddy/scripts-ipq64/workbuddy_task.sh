@@ -7,7 +7,7 @@
 #   workbuddy_task.sh queue          → workbuddy_task_queue.json 队列进度（轮询用）
 #
 # 说明：
-#   - 这三个接口来自 panel 版上游（linguo2625469/workbuddy2api-panel）内嵌的
+#   - 这三个接口来自 panel 版上游（yreidev/workbuddy2api-panel）内嵌的
 #     /panel/api/*；换成不带面板的上游时，scan/run 会返回「上游二进制不含该面板接口」；
 #   - 扫描与队列启动是同步 HTTP，逐账号调上游，账号多时偏慢，故 --timeout 放宽；
 #   - 队列是异步的：run 立刻返回，进度靠 queue 轮询（页面每 2 秒取一次）。
@@ -57,8 +57,10 @@ case "${action}" in
 		if [ "${conc}" -lt 1 ]; then conc=1; fi
 		if [ "${conc}" -gt 3 ]; then conc=3; fi
 		wb_log "成长任务队列启动（并发 ${conc}）"
+		# 1.16 起上游把开学季并进成长任务列表（task_code 里直接出现 school_season），
+		# run_queue 只认 concurrency / growth；再传 school 会被当未知字段忽略。
 		"${WB_CTL}" panel /panel/api/tasks/run_queue \
-			--post="{\"concurrency\":${conc},\"growth\":true,\"school\":true}" \
+			--post="{\"concurrency\":${conc},\"growth\":true}" \
 			--timeout=120 | wb_result "${out}"
 		;;
 	queue)
