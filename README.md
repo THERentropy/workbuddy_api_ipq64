@@ -152,14 +152,12 @@ aarch64 静态二进制用 UPX 加壳有已知风险（[upx/upx#758](https://git
 | wb2api-ctl | 5.38 MB | 1.59 MB | 2.29 MB |
 | **合计** | **21.7 MB** | **6.3 MB** | **9.2 MB** |
 
-> ⚠️ 上表是 `Sliverkiss` 时代的实测值，**只作对比，不代表当前体积**。`yreidev` 版把面板前端换成
-> React 产物并用 `go:embed` 打包，又引入了 gin / utls / quic / redis / CLIProxyAPI 等依赖，
-> `wb2api` 会明显变大（上游官方 linux-arm64 发行包 gzip 后就有 **9.3 MB**）。
-> **实际大小以 CI 打印的 `du -sh workbuddy/bin_64` 为准**，装之前先看 `df -h /koolshare`。
-> UPX 4.2.4 在大二进制上的行为尚未在本机型复测过，`pack=gzip` 回退包也一并保留。
-
-安装需求（jffs 常驻 + 安装包）：旧上游是 UPX 6.3 MB / 安装需求 12.7 MB；新版预计 jffs 常驻
-**10 MB 量级**、安装需求 **20 MB 以上**（解压后 + 安装包），jffs 紧张时不要装。
+> ⚠️ 上表是 `Sliverkiss` 时代的实测值，只作对比。`yreidev` 版把面板前端换成 React 产物并用
+> `go:embed` 打包，又引入了 gin / utls / quic / redis / CLIProxyAPI 等依赖，体积翻了一倍：
+> **v1.6.0 首次 CI 实测安装包 14.2 MB**（UPX 包，2026-12-03，run #34）。
+> `.gz` 包与 UPX 包体积接近，换算下来 jffs 常驻约 **13.5 MB**、安装需求约 **27 MB**
+> （解压后 + 安装包）。装之前先看 `df -h /koolshare`。
+> UPX 4.2.4 在容器里压缩这批更大的二进制已跑通，**真机尚未复测**；跑不起来就切 `pack=gzip`。
 
 **脚本同时兼容两种包型**：`wb_prep` 先找 `bin/<name>.gz`（gzip 包）解压到 `/tmp/wb-bin`，找不到就直接用 `bin/<name>`（UPX 包）。要出 gzip 包，在 Actions 手动触发时把 `pack` 填 `gzip`。
 
